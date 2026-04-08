@@ -4,6 +4,8 @@ import { useFonts } from 'expo-font';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState } from 'react';
+import { View, Image } from 'react-native';
+import api from '../services/api';
 import storage from '../services/storage';
 import { useColorScheme } from '@/components/useColorScheme';
 import { AlertProvider } from '../components/AlertProvider';
@@ -51,13 +53,21 @@ function RootLayoutNav() {
   const colorScheme = useColorScheme();
   const segments = useSegments();
   const router = useRouter();
+  const [branding, setBranding] = useState<{ 
+    logo_url: string; 
+    product_name: string;
+    primary_color: string;
+    secondary_color: string;
+    header_text_color: string;
+  } | null>(null);
+
   const [isAuth, setIsAuth] = useState<boolean | null>(null);
 
   useEffect(() => {
     checkAuth();
+    fetchBranding();
     notificationService.requestPermissions();
 
-    // Listen for notification clicks
     const subscription = Notifications.addNotificationResponseReceivedListener(response => {
       const { appointmentId } = response.notification.request.content.data;
       if (appointmentId) {
@@ -73,17 +83,34 @@ function RootLayoutNav() {
     setIsAuth(!!userId);
   };
 
-  useEffect(() => {
-    checkAuth(); // Re-check whenever navigation segments change
-  }, [segments]);
+  const fetchBranding = async () => {
+    try {
+      const response = await api.get('/get_settings.php');
+      if (response.data.status === 'success') {
+        setBranding(response.data.data);
+      }
+    } catch (e) {
+      console.error('Branding error', e);
+    }
+  };
+
+  const BrandingLogo = () => (
+    <View style={{ paddingLeft: 15 }}>
+      {branding?.logo_url ? (
+        <Image 
+          source={{ uri: branding.logo_url }} 
+          style={{ height: 28, width: 80, resizeMode: 'contain' }} 
+        />
+      ) : (
+        <FontAwesome name="shield" size={24} color={branding?.header_text_color || "#ffffff"} />
+      )}
+    </View>
+  );
 
   useEffect(() => {
     if (isAuth === null) return;
-
     const inAuthGroup = segments[0] === '(tabs)';
-
     if (!isAuth && inAuthGroup) {
-      // Avoid redirecting if we just cleared the state or are in the middle of login
       router.replace('/login');
     } else if (isAuth && (segments[0] === 'login' || segments.length === 0)) {
       router.replace('/(tabs)');
@@ -93,10 +120,25 @@ function RootLayoutNav() {
   return (
     <AlertProvider>
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <Stack>
+        <Stack
+          screenOptions={{
+            headerTitleAlign: 'center',
+            headerTitleStyle: { fontWeight: 'bold', fontSize: 16 },
+            headerStyle: {
+              backgroundColor: branding?.primary_color || '#4a69bd',
+            },
+            headerTintColor: branding?.header_text_color || '#ffffff',
+            headerLeft: () => <BrandingLogo />,
+            headerBackVisible: false,
+          }}>
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="new_appointment" options={{ title: 'NEW APPOINTMENT' }} />
+          <Stack.Screen 
+            name="new_appointment" 
+            options={{ 
+              title: 'NEW APPOINTMENT',
+            }} 
+          />
           <Stack.Screen name="appointment/[id]" options={{ title: 'APPOINTMENT DETAIL' }} />
         </Stack>
       </ThemeProvider>
