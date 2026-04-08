@@ -18,7 +18,13 @@ function TabBarIcon(props: {
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
-  const [branding, setBranding] = useState<{ logo_url: string; product_name: string } | null>(null);
+  const [branding, setBranding] = useState<{ 
+    logo_url: string; 
+    product_name: string;
+    primary_color: string;
+    secondary_color: string;
+    header_text_color: string;
+  } | null>(null);
 
   useEffect(() => {
     fetchBranding();
@@ -43,7 +49,7 @@ export default function TabLayout() {
           style={{ height: 28, width: 80, resizeMode: 'contain' }} 
         />
       ) : (
-        <FontAwesome name="shield" size={24} color={Colors[colorScheme ?? 'light'].tint} />
+        <FontAwesome name="shield" size={24} color={branding?.header_text_color || "#ffffff"} />
       )}
     </View>
   );
@@ -51,13 +57,15 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
-        // Disable the static render of the header on web
-        // to prevent a hydration error in React Navigation v6.
+        tabBarActiveTintColor: branding?.primary_color || Colors[colorScheme ?? 'light'].tint,
         headerShown: useClientOnlyValue(false, true),
         headerLeft: () => <BrandingLogo />,
         headerTitleAlign: 'center',
         headerTitleStyle: { fontWeight: 'bold', fontSize: 16, letterSpacing: 0.5 },
+        headerStyle: {
+          backgroundColor: branding?.primary_color || '#4a69bd',
+        },
+        headerTintColor: branding?.header_text_color || '#ffffff',
       }}>
       <Tabs.Screen
         name="index"
