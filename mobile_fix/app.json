@@ -45,7 +45,9 @@
         {
           "locationAlwaysAndWhenInUsePermission": "Allow APRO to use your location to mark attendance correctly near the worksite."
         }
-      ]
+      ],
+      "expo-notifications",
+      "expo-av"
     ],
     "experiments": {
       "typedRoutes": true
