@@ -11,13 +11,15 @@ import { useAlert } from '../../components/AlertProvider';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Linking from 'expo-linking';
 import { useAuth } from '../../context/AuthContext';
+import syncService from '../../services/syncService';
 
 export default function DashboardScreen() {
   const { logout } = useAuth();
   const [userName, setUserName] = useState('');
-  const [currentStatus, setCurrentStatus] = useState('logged_out'); // 'logged_in' or 'logged_out'
+  const [currentStatus, setCurrentStatus] = useState('logged_out'); 
   const [showBlinkDetector, setShowBlinkDetector] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false);
   const [canManual, setCanManual] = useState(false);
   const [branding, setBranding] = useState<{ logo_url: string; product_name: string } | null>(null);
   const router = useRouter();
@@ -27,6 +29,7 @@ export default function DashboardScreen() {
     loadUserData();
     requestPermissions();
     fetchBranding();
+    syncService.sync(); // Process any pending offline captures
   }, []);
 
   const fetchBranding = async () => {
@@ -61,28 +64,26 @@ export default function DashboardScreen() {
   };
 
   const handleBlinkSuccess = async (photoUri: string) => {
+    // 1. IMMEDIATE UI TRANSITION
     setShowBlinkDetector(false);
     setLoading(true);
 
-    const startTime = Date.now();
-
     try {
-      // 1 & 2. PARALLEL PROCESSING: IMAGE + LOCATION
+      // 2. PARALLEL PREP (IMAGE + LOCATION)
       const [manipResult, location] = await Promise.all([
         ImageManipulator.manipulateAsync(
           photoUri,
-          [{ resize: { width: 600 } }], // Reduced size for faster upload
-          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG } // Optimized quality
+          [{ resize: { width: 600 } }],
+          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
         ),
         (async () => {
           try {
-            // High accuracy with 10-second timeout
             return await Location.getCurrentPositionAsync({ 
                 accuracy: Location.Accuracy.High,
                 timeout: 10000 
             });
           } catch (e) {
-            console.warn('GPS Timeout or Error, falling back to last known position', e);
+            console.warn('GPS Timeout, using last known');
             return await Location.getLastKnownPositionAsync();
           }
         })()
@@ -91,51 +92,42 @@ export default function DashboardScreen() {
       const finalUri = manipResult.uri;
       const latitude = location?.coords.latitude || 0;
       const longitude = location?.coords.longitude || 0;
-
-      // 3. PREPARE FORM DATA
       const userId = await storage.getItem('user_id');
-      const formData = new FormData();
-      formData.append('employee_id', userId!);
-      formData.append('type', currentStatus === 'logged_in' ? 'logout' : 'login');
-      formData.append('latitude', latitude.toString());
-      formData.append('longitude', longitude.toString());
-      
-      const filename = finalUri.split('/').pop();
-      const match = /\.(\w+)$/.exec(filename!);
-      const type = match ? `image/${match[1]}` : `image`;
 
-      formData.append('photo', { 
-        uri: finalUri, 
-        name: filename, 
-        type: type 
-      } as any);
+      // 3. OFFLINE QUEUE (INSTANT SUCCESS)
+      const type = currentStatus === 'logged_in' ? 'logout' : 'login';
+      const syncData = {
+          employee_id: userId!,
+          type: type,
+          latitude: latitude.toString(),
+          longitude: longitude.toString()
+      };
 
-      // 4. UPLOAD
-      const apiUrl = `${api.defaults.baseURL}/sync_attendance.php`;
-      
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        body: formData,
-        headers: { 'Accept': 'application/json' },
+      // Push to queue and MOVE FORWARD immediately
+      await syncService.addToQueue({
+          type: 'attendance',
+          data: syncData,
+          photoUri: finalUri
       });
 
-      const result = await response.json();
-      const endTime = Date.now();
-      console.log(`Verification completed in ${endTime - startTime}ms`);
+      // 4. UPDATE UI STATUS LOCALLY INSTANTLY
+      const newStatus = currentStatus === 'logged_in' ? 'logged_out' : 'logged_in';
+      setCurrentStatus(newStatus);
+      await storage.setItem('status', newStatus);
 
-      if (result.status === 'success') {
-        const newStatus = currentStatus === 'logged_in' ? 'logged_out' : 'logged_in';
-        setCurrentStatus(newStatus);
-        await storage.setItem('status', newStatus);
-        showAlert({ title: 'Success', message: `Attendance marked as ${newStatus.replace('_', ' ')} successfully.`, type: 'success' });
-      } else {
-        showAlert({ title: 'Attendance Error', message: result.message || 'Server error occurred.', type: 'error' });
-      }
-    } catch (error: any) {
-      console.error('Attendance Failure:', error);
-      showAlert({ title: 'Connection Issue', message: `Attendance failed: ${error.message}. Please check your internet connection.`, type: 'error' });
-    } finally {
+      // SHOW SUCCESS ANIMATION / ICON
+      setIsSuccess(true);
       setLoading(false);
+      
+      // Clear success state after 2 seconds
+      setTimeout(() => {
+          setIsSuccess(false);
+      }, 2000);
+
+    } catch (error: any) {
+      setLoading(false);
+      console.error('Submission prep failed', error);
+      showAlert({ title: 'Error', message: 'Could not process attendance. Please try again.', type: 'error' });
     }
   };
 
@@ -178,20 +170,26 @@ export default function DashboardScreen() {
       </View>
 
       <TouchableOpacity 
-        style={[styles.actionBtn, { backgroundColor: currentStatus === 'logged_in' ? '#FF5252' : '#4a69bd' }]}
+        style={[styles.actionBtn, { backgroundColor: isSuccess ? '#44bd32' : (currentStatus === 'logged_in' ? '#FF5252' : '#4a69bd') }]}
         onPress={() => setShowBlinkDetector(true)}
-        disabled={loading}
+        disabled={loading || isSuccess}
       >
         <View style={styles.btnContent}>
-          <MaterialIcons 
-            name={currentStatus === 'logged_in' ? "logout" : "login"} 
-            size={24} 
-            color="white" 
-            style={{ marginRight: 10 }} 
-          />
-          <Text style={styles.actionBtnText}>
-            {loading ? 'Processing...' : (currentStatus === 'logged_in' ? 'Clock Out' : 'Clock In')}
-          </Text>
+          {isSuccess ? (
+            <Ionicons name="checkmark-done-circle" size={32} color="white" />
+          ) : (
+            <>
+              <MaterialIcons 
+                name={currentStatus === 'logged_in' ? "logout" : "login"} 
+                size={24} 
+                color="white" 
+                style={{ marginRight: 10 }} 
+              />
+              <Text style={styles.actionBtnText}>
+                {loading ? 'Processing...' : (currentStatus === 'logged_in' ? 'Clock Out' : 'Clock In')}
+              </Text>
+            </>
+          )}
         </View>
       </TouchableOpacity>
       <Text style={styles.hint}>* Requires front-camera blink detection</Text>

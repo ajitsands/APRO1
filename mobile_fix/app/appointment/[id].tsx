@@ -12,6 +12,7 @@ import DoodleBackground from '../../components/DoodleBackground';
 import { useAlert } from '../../components/AlertProvider';
 import * as ImageManipulator from 'expo-image-manipulator';
 import notificationService from '../../services/notificationService';
+import syncService from '../../services/syncService';
 
 interface Appointment {
   id: number;
@@ -140,73 +141,76 @@ export default function AppointmentDetail() {
   }, [recording]);
 
   const handleBlinkSuccess = async (photoUri: string) => {
+    // 1. IMMEDIATE UI TRANSITION
     setShowBlinkDetector(false);
-    setLoading(true);
-
+    setLoading(true); // This will show the loading overlay briefly, or we can go straight to success
+    
     try {
+      // 2. PARALLEL PROCESSING (IMAGE + LOCATION)
       const [manipResult, location] = await Promise.all([
         ImageManipulator.manipulateAsync(
           photoUri,
-          [{ resize: { width: 800 } }],
-          { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
+          [{ resize: { width: 600 } }],
+          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
         ),
-        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+        (async () => {
+          try {
+            return await Location.getCurrentPositionAsync({ 
+                accuracy: Location.Accuracy.High,
+                timeout: 10000 
+            });
+          } catch (e) {
+            console.warn('GPS Timeout, using last known');
+            return await Location.getLastKnownPositionAsync();
+          }
+        })()
       ]);
 
       const finalUri = manipResult.uri;
-      const { latitude, longitude } = location.coords;
-
+      const latitude = location?.coords.latitude || 0;
+      const longitude = location?.coords.longitude || 0;
       const userId = await storage.getItem('user_id');
-      const formData = new FormData();
-      formData.append('appointment_id', id as string);
-      formData.append('employee_id', userId as string);
-      formData.append('notes', notes);
-      formData.append('latitude', latitude.toString());
-      formData.append('longitude', longitude.toString());
-      if (isExtended && extensionDate) {
-        formData.append('extension_date', extensionDate);
-        formData.append('reminder_minutes', reminderMinutes.toString());
-      }
 
-      const filename = finalUri.split('/').pop();
-      const match = /\.(\w+)$/.exec(filename!);
-      const type = match ? `image/${match[1]}` : `image`;
-      formData.append('photo', { uri: finalUri, name: filename, type: type } as any);
+      // 3. OFFLINE QUEUE (INSTANT SUCCESS)
+      const syncData = {
+          appointment_id: id as string,
+          employee_id: userId as string,
+          notes: notes,
+          latitude: latitude.toString(),
+          longitude: longitude.toString(),
+          extension_date: isExtended ? extensionDate : undefined,
+          reminder_minutes: isExtended ? reminderMinutes.toString() : undefined
+      };
 
-      if (recordingUri) {
-          const voiceName = `voice_${id}_${Date.now()}.m4a`;
-          formData.append('voice_note', { uri: recordingUri, name: voiceName, type: 'audio/m4a' } as any);
-      }
-
-      const response = await fetch(`${api.defaults.baseURL}/complete_appointment.php`, {
-        method: 'POST',
-        body: formData,
-        headers: { 'Accept': 'application/json' },
+      // Push to queue and MOVE FORWARD immediately
+      await syncService.addToQueue({
+          type: 'appointment',
+          data: syncData,
+          photoUri: finalUri,
+          voiceUri: recordingUri || undefined
       });
 
-      const result = await response.json();
-      if (result.status === 'success') {
-        // Schedule reminder for the extension
-        if (isExtended && extensionDateObj && reminderMinutes > 0) {
-          await notificationService.scheduleAppointmentReminder(
-            `ext_${id}_${Date.now()}`,
-            `EXT: ${appointment?.client_name}`,
-            extensionDateObj,
-            reminderMinutes
-          );
-        }
-
-        setIsSuccess(true);
-        setTimeout(() => {
-            router.replace('/(tabs)/appointments');
-        }, 1500);
-      } else {
-        setLoading(false);
-        showAlert({ title: 'Submission Error', message: result.message || 'Server error occurred during submission.', type: 'error' });
+      // 4. SCHEDULE LOCAL REMINDER (IF ANY)
+      if (isExtended && extensionDateObj && reminderMinutes > 0) {
+        notificationService.scheduleAppointmentReminder(
+          `ext_${id}_${Date.now()}`,
+          `EXT: ${appointment?.client_name}`,
+          extensionDateObj,
+          reminderMinutes
+        ).catch(e => console.error('Notification error', e));
       }
+
+      // SHOW SUCCESS IMMEDIATELY
+      setIsSuccess(true);
+      setLoading(false);
+      setTimeout(() => {
+          router.replace('/(tabs)/appointments');
+      }, 1500);
+
     } catch (error: any) {
       setLoading(false);
-      showAlert({ title: 'Connection Issue', message: `Submit failed: ${error.message}. Please check your connection.`, type: 'error' });
+      console.error('Submission preparation failed', error);
+      showAlert({ title: 'Error', message: 'Something went wrong while preparing your report. Please try again.', type: 'error' });
     }
   };
 
@@ -247,6 +251,7 @@ export default function AppointmentDetail() {
       <BlinkDetector 
         title={isExtended ? "Confirm Extension" : "Confirm Completion"}
         onBlinkSuccess={handleBlinkSuccess} 
+        canManualCapture={true}
       />
     );
   }
