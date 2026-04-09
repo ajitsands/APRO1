@@ -63,72 +63,74 @@ export default function DashboardScreen() {
     setCanManual(manual === '1');
   };
 
-  const handleBlinkSuccess = async (photoUri: string) => {
+  const handleBlinkSuccess = (photoUri: string) => {
     // 1. IMMEDIATE UI TRANSITION
     setShowBlinkDetector(false);
     setLoading(true);
 
-    try {
-      // 2. PARALLEL PREP (IMAGE + LOCATION)
-      const [manipResult, location] = await Promise.all([
-        ImageManipulator.manipulateAsync(
-          photoUri,
-          [{ resize: { width: 600 } }],
-          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
-        ),
-        (async () => {
-          try {
-            return await Location.getCurrentPositionAsync({ 
-                accuracy: Location.Accuracy.High,
-                timeout: 10000 
-            });
-          } catch (e) {
-            console.warn('GPS Timeout, using last known');
-            return await Location.getLastKnownPositionAsync();
-          }
-        })()
-      ]);
+    // 2. DEFERRED HEAVY PROCESSING
+    // This delay ensures the camera component has completely unmounted 
+    // and the bridge is clear before we start heavy GPS and Image tasks.
+    setTimeout(async () => {
+      try {
+        // 3. PARALLEL PREP (IMAGE + LOCATION)
+        const [manipResult, location] = await Promise.all([
+          ImageManipulator.manipulateAsync(
+            photoUri,
+            [{ resize: { width: 600 } }],
+            { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
+          ),
+          (async () => {
+            try {
+              return await Location.getCurrentPositionAsync({ 
+                  accuracy: Location.Accuracy.High,
+                  timeout: 10000 
+              });
+            } catch (e) {
+              console.warn('GPS Timeout, using last known');
+              return await Location.getLastKnownPositionAsync();
+            }
+          })()
+        ]);
 
-      const finalUri = manipResult.uri;
-      const latitude = location?.coords.latitude || 0;
-      const longitude = location?.coords.longitude || 0;
-      const userId = await storage.getItem('user_id');
+        const finalUri = manipResult.uri;
+        const latitude = location?.coords.latitude || 0;
+        const longitude = location?.coords.longitude || 0;
+        const userId = await storage.getItem('user_id');
 
-      // 3. OFFLINE QUEUE (INSTANT SUCCESS)
-      const type = currentStatus === 'logged_in' ? 'logout' : 'login';
-      const syncData = {
-          employee_id: userId!,
-          type: type,
-          latitude: latitude.toString(),
-          longitude: longitude.toString()
-      };
+        // 4. OFFLINE QUEUE (INSTANT SUCCESS)
+        const type = currentStatus === 'logged_in' ? 'logout' : 'login';
+        const syncData = {
+            employee_id: userId!,
+            type: type,
+            latitude: latitude.toString(),
+            longitude: longitude.toString()
+        };
 
-      // Push to queue and MOVE FORWARD immediately
-      await syncService.addToQueue({
-          type: 'attendance',
-          data: syncData,
-          photoUri: finalUri
-      });
+        await syncService.addToQueue({
+            type: 'attendance',
+            data: syncData,
+            photoUri: finalUri
+        });
 
-      // 4. UPDATE UI STATUS LOCALLY INSTANTLY
-      const newStatus = currentStatus === 'logged_in' ? 'logged_out' : 'logged_in';
-      setCurrentStatus(newStatus);
-      await storage.setItem('status', newStatus);
+        // 5. UPDATE UI STATUS LOCALLY
+        const newStatus = currentStatus === 'logged_in' ? 'logged_out' : 'logged_in';
+        setCurrentStatus(newStatus);
+        await storage.setItem('status', newStatus);
 
-      // SHOW SUCCESS ANIMATION / ICON
-      setIsSuccess(true);
-      setLoading(false);
-      
-      // Clear success state after 2 seconds
-      setTimeout(() => {
-          setIsSuccess(false);
-      }, 2000);
+        setIsSuccess(true);
+        setLoading(false);
+        
+        setTimeout(() => {
+            setIsSuccess(false);
+        }, 2000);
 
-    } catch (error: any) {
-      setLoading(false);
-      console.error('Submission prep failed', error);
-      showAlert({ title: 'Error', message: 'Could not process attendance. Please try again.', type: 'error' });
-    }
+      } catch (error: any) {
+        setLoading(false);
+        console.error('Submission prep failed', error);
+        showAlert({ title: 'Error', message: 'Could not process attendance. Please try again.', type: 'error' });
+      }
+    }, 150); // 150ms buffer for bridge flushing
   };
 
   if (showBlinkDetector) {

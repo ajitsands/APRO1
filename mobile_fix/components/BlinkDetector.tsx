@@ -45,15 +45,22 @@ export default function BlinkDetector({ onBlinkSuccess, title, canManualCapture 
   }, [hasPermission]);
 
   const capturePhoto = async () => {
-    if (cameraRef.current) {
+    if (cameraRef.current && !isVerifying) {
+      setIsVerifying(true); // Ensure we don't double trigger
       try {
         const photo = await cameraRef.current.takePictureAsync({
           quality: 0.5,
           base64: false,
-          skipProcessing: true
+          // skipProcessing has been removed as it causes hangs on some production Android devices
         });
-        onBlinkSuccess(photo.uri);
+        
+        // Short delay to allow the camera component to finish its internal resolve
+        // before we unmount it in the parent.
+        setTimeout(() => {
+            onBlinkSuccess(photo.uri);
+        }, 100);
       } catch (e) {
+        setIsVerifying(false);
         console.error("Capture Error", e);
         Alert.alert("Capture Error", "Could not take photo. Please try again.");
       }

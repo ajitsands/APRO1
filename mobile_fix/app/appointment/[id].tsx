@@ -140,78 +140,81 @@ export default function AppointmentDetail() {
     }
   }, [recording]);
 
-  const handleBlinkSuccess = async (photoUri: string) => {
+  const handleBlinkSuccess = (photoUri: string) => {
     // 1. IMMEDIATE UI TRANSITION
     setShowBlinkDetector(false);
-    setLoading(true); // This will show the loading overlay briefly, or we can go straight to success
+    setLoading(true); // This will show the loading overlay briefly
     
-    try {
-      // 2. PARALLEL PROCESSING (IMAGE + LOCATION)
-      const [manipResult, location] = await Promise.all([
-        ImageManipulator.manipulateAsync(
-          photoUri,
-          [{ resize: { width: 600 } }],
-          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
-        ),
-        (async () => {
-          try {
-            return await Location.getCurrentPositionAsync({ 
-                accuracy: Location.Accuracy.High,
-                timeout: 10000 
-            });
-          } catch (e) {
-            console.warn('GPS Timeout, using last known');
-            return await Location.getLastKnownPositionAsync();
-          }
-        })()
-      ]);
+    // 2. DEFERRED HEAVY PROCESSING
+    // Delay ensures bridge is clear and camera is unmounted
+    setTimeout(async () => {
+      try {
+        // 3. PARALLEL PROCESSING (IMAGE + LOCATION)
+        const [manipResult, location] = await Promise.all([
+          ImageManipulator.manipulateAsync(
+            photoUri,
+            [{ resize: { width: 600 } }],
+            { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
+          ),
+          (async () => {
+            try {
+              return await Location.getCurrentPositionAsync({ 
+                  accuracy: Location.Accuracy.High,
+                  timeout: 10000 
+              });
+            } catch (e) {
+              console.warn('GPS Timeout, using last known');
+              return await Location.getLastKnownPositionAsync();
+            }
+          })()
+        ]);
 
-      const finalUri = manipResult.uri;
-      const latitude = location?.coords.latitude || 0;
-      const longitude = location?.coords.longitude || 0;
-      const userId = await storage.getItem('user_id');
+        const finalUri = manipResult.uri;
+        const latitude = location?.coords.latitude || 0;
+        const longitude = location?.coords.longitude || 0;
+        const userId = await storage.getItem('user_id');
 
-      // 3. OFFLINE QUEUE (INSTANT SUCCESS)
-      const syncData = {
-          appointment_id: id as string,
-          employee_id: userId as string,
-          notes: notes,
-          latitude: latitude.toString(),
-          longitude: longitude.toString(),
-          extension_date: isExtended ? extensionDate : undefined,
-          reminder_minutes: isExtended ? reminderMinutes.toString() : undefined
-      };
+        // 4. OFFLINE QUEUE (INSTANT SUCCESS)
+        const syncData = {
+            appointment_id: id as string,
+            employee_id: userId as string,
+            notes: notes,
+            latitude: latitude.toString(),
+            longitude: longitude.toString(),
+            extension_date: isExtended ? extensionDate : undefined,
+            reminder_minutes: isExtended ? reminderMinutes.toString() : undefined
+        };
 
-      // Push to queue and MOVE FORWARD immediately
-      await syncService.addToQueue({
-          type: 'appointment',
-          data: syncData,
-          photoUri: finalUri,
-          voiceUri: recordingUri || undefined
-      });
+        await syncService.addToQueue({
+            type: 'appointment',
+            data: syncData,
+            photoUri: finalUri,
+            voiceUri: recordingUri || undefined
+        });
 
-      // 4. SCHEDULE LOCAL REMINDER (IF ANY)
-      if (isExtended && extensionDateObj && reminderMinutes > 0) {
-        notificationService.scheduleAppointmentReminder(
-          `ext_${id}_${Date.now()}`,
-          `EXT: ${appointment?.client_name}`,
-          extensionDateObj,
-          reminderMinutes
-        ).catch(e => console.error('Notification error', e));
+        // 5. SCHEDULE LOCAL REMINDER (IF ANY)
+        if (isExtended && extensionDateObj && reminderMinutes > 0) {
+          notificationService.scheduleAppointmentReminder(
+            `ext_${id}_${Date.now()}`,
+            `EXT: ${appointment?.client_name}`,
+            extensionDateObj,
+            reminderMinutes
+          ).catch(e => console.error('Notification error', e));
+        }
+
+        // SHOW SUCCESS IMMEDIATELY
+        setIsSuccess(true);
+        setLoading(false);
+        setTimeout(() => {
+            router.replace('/(tabs)/appointments');
+        }, 1500);
+
+      } catch (error: any) {
+        setLoading(false);
+        console.error('Submission preparation failed', error);
+        showAlert({ title: 'Error', message: 'Something went wrong while preparing your report. Please try again.', type: 'error' });
       }
-
-      // SHOW SUCCESS IMMEDIATELY
-      setIsSuccess(true);
-      setLoading(false);
-      setTimeout(() => {
-          router.replace('/(tabs)/appointments');
-      }, 1500);
-
-    } catch (error: any) {
-      setLoading(false);
-      console.error('Submission preparation failed', error);
-      showAlert({ title: 'Error', message: 'Something went wrong while preparing your report. Please try again.', type: 'error' });
-    }
+    }, 150);
   };
 
   const startRecording = async () => {
