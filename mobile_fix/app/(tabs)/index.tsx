@@ -64,18 +64,33 @@ export default function DashboardScreen() {
     setShowBlinkDetector(false);
     setLoading(true);
 
-    try {
-      // 1. COMPRESS IMAGE (FAST)
-      const manipResult = await ImageManipulator.manipulateAsync(
-        photoUri,
-        [{ resize: { width: 800 } }],
-        { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
-      );
-      const finalUri = manipResult.uri;
+    const startTime = Date.now();
 
-      // 2. GET LOCATION (FAST)
-      const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const { latitude, longitude } = location.coords;
+    try {
+      // 1 & 2. PARALLEL PROCESSING: IMAGE + LOCATION
+      const [manipResult, location] = await Promise.all([
+        ImageManipulator.manipulateAsync(
+          photoUri,
+          [{ resize: { width: 600 } }], // Reduced size for faster upload
+          { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG } // Optimized quality
+        ),
+        (async () => {
+          try {
+            // High accuracy with 10-second timeout
+            return await Location.getCurrentPositionAsync({ 
+                accuracy: Location.Accuracy.High,
+                timeout: 10000 
+            });
+          } catch (e) {
+            console.warn('GPS Timeout or Error, falling back to last known position', e);
+            return await Location.getLastKnownPositionAsync();
+          }
+        })()
+      ]);
+
+      const finalUri = manipResult.uri;
+      const latitude = location?.coords.latitude || 0;
+      const longitude = location?.coords.longitude || 0;
 
       // 3. PREPARE FORM DATA
       const userId = await storage.getItem('user_id');
@@ -95,18 +110,18 @@ export default function DashboardScreen() {
         type: type 
       } as any);
 
-      // Use native fetch for more reliable multipart/form-data on Android
+      // 4. UPLOAD
       const apiUrl = `${api.defaults.baseURL}/sync_attendance.php`;
       
       const response = await fetch(apiUrl, {
         method: 'POST',
         body: formData,
-        headers: {
-            'Accept': 'application/json',
-        },
+        headers: { 'Accept': 'application/json' },
       });
 
       const result = await response.json();
+      const endTime = Date.now();
+      console.log(`Verification completed in ${endTime - startTime}ms`);
 
       if (result.status === 'success') {
         const newStatus = currentStatus === 'logged_in' ? 'logged_out' : 'logged_in';
@@ -117,6 +132,7 @@ export default function DashboardScreen() {
         showAlert({ title: 'Attendance Error', message: result.message || 'Server error occurred.', type: 'error' });
       }
     } catch (error: any) {
+      console.error('Attendance Failure:', error);
       showAlert({ title: 'Connection Issue', message: `Attendance failed: ${error.message}. Please check your internet connection.`, type: 'error' });
     } finally {
       setLoading(false);
