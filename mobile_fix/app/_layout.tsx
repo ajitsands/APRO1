@@ -11,6 +11,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { AlertProvider } from '../components/AlertProvider';
 import * as Notifications from 'expo-notifications';
 import notificationService from '../services/notificationService';
+import { AuthProvider, useAuth } from '../context/AuthContext';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -46,13 +47,20 @@ export default function RootLayout() {
     return null;
   }
 
-  return <RootLayoutNav />;
+  return (
+    <AuthProvider>
+      <AlertProvider>
+        <RootLayoutNav />
+      </AlertProvider>
+    </AuthProvider>
+  );
 }
 
 function RootLayoutNav() {
   const colorScheme = useColorScheme();
   const segments = useSegments();
   const router = useRouter();
+  const { isAuth } = useAuth();
   const [branding, setBranding] = useState<{ 
     logo_url: string; 
     product_name: string;
@@ -61,10 +69,7 @@ function RootLayoutNav() {
     header_text_color: string;
   } | null>(null);
 
-  const [isAuth, setIsAuth] = useState<boolean | null>(null);
-
   useEffect(() => {
-    checkAuth();
     fetchBranding();
     notificationService.requestPermissions();
 
@@ -77,11 +82,6 @@ function RootLayoutNav() {
 
     return () => subscription.remove();
   }, []);
-
-  const checkAuth = async () => {
-    const userId = await storage.getItem('user_id');
-    setIsAuth(!!userId);
-  };
 
   const fetchBranding = async () => {
     try {
@@ -112,36 +112,34 @@ function RootLayoutNav() {
     const inAuthGroup = segments[0] === '(tabs)';
     if (!isAuth && inAuthGroup) {
       router.replace('/login');
-    } else if (isAuth && (segments[0] === 'login' || segments.length === 0)) {
+    } else if (isAuth && (segments[0] === 'login' || !segments.length)) {
       router.replace('/(tabs)');
     }
   }, [isAuth, segments]);
 
   return (
-    <AlertProvider>
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <Stack
-          screenOptions={{
-            headerTitleAlign: 'center',
-            headerTitleStyle: { fontWeight: 'bold', fontSize: 16 },
-            headerStyle: {
-              backgroundColor: branding?.primary_color || '#4a69bd',
-            },
-            headerTintColor: branding?.header_text_color || '#ffffff',
-            headerLeft: () => <BrandingLogo />,
-            headerBackVisible: false,
-          }}>
-          <Stack.Screen name="login" options={{ headerShown: false }} />
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen 
-            name="new_appointment" 
-            options={{ 
-              title: 'NEW APPOINTMENT',
-            }} 
-          />
-          <Stack.Screen name="appointment/[id]" options={{ title: 'APPOINTMENT DETAIL' }} />
-        </Stack>
-      </ThemeProvider>
-    </AlertProvider>
+    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <Stack
+        screenOptions={{
+          headerTitleAlign: 'center',
+          headerTitleStyle: { fontWeight: 'bold', fontSize: 16 },
+          headerStyle: {
+            backgroundColor: branding?.primary_color || '#4a69bd',
+          },
+          headerTintColor: branding?.header_text_color || '#ffffff',
+          headerLeft: () => <BrandingLogo />,
+          headerBackVisible: false,
+        }}>
+        <Stack.Screen name="login" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen 
+          name="new_appointment" 
+          options={{ 
+            title: 'NEW APPOINTMENT',
+          }} 
+        />
+        <Stack.Screen name="appointment/[id]" options={{ title: 'APPOINTMENT DETAIL' }} />
+      </Stack>
+    </ThemeProvider>
   );
 }

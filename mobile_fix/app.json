@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "APRO",
+    "name": "Attendance Pro",
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -34,14 +34,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow APRO to access your camera to verify your identity.",
-          "microphonePermission": "Allow APRO to access your microphone."
+          "cameraPermission": "Allow Attendance Pro to access your camera to verify your identity through eye blinking.",
+          "microphonePermission": "Allow Attendance Pro to access your microphone."
         }
       ],
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow APRO to use your location to mark attendance correctly near the worksite."
+          "locationAlwaysAndWhenInUsePermission": "Allow Attendance Pro to use your location to mark attendance correctly near the worksite."
         }
       ],
       "expo-notifications",

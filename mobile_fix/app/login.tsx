@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, Text, TextInput, TouchableOpacity, ActivityIndicator, Image, KeyboardAvoidingView, ScrollView, Platform } from 'react-native';
+import { StyleSheet, View, Text, TextInput, TouchableOpacity, ActivityIndicator, Image, KeyboardAvoidingView, ScrollView, Platform, Modal, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import storage from '../services/storage';
 import api from '../services/api';
@@ -8,21 +8,48 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAlert } from '../components/AlertProvider';
 import * as Linking from 'expo-linking';
+import { refreshAPIConfig } from '../services/api';
+import { CONFIG } from '../constants/Config';
+import { useAuth } from '../context/AuthContext';
 
 export default function LoginScreen() {
+  const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [branding, setBranding] = useState<{ logo_url: string; product_name: string } | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [tempServerUrl, setTempServerUrl] = useState('');
+  const [tapCount, setTapCount] = useState(0);
   const router = useRouter();
   const { showAlert } = useAlert();
 
   useEffect(() => {
+    loadSettings();
     fetchBranding();
   }, []);
 
+  // Reset tap count after 1 second of inactivity
+  useEffect(() => {
+    if (tapCount > 0) {
+      const timer = setTimeout(() => setTapCount(0), 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [tapCount]);
+
+  const loadSettings = async () => {
+    const savedUrl = await storage.getItem('custom_server_url');
+    if (savedUrl) {
+      setTempServerUrl(savedUrl);
+    } else {
+      const mode = await storage.getItem('env_mode');
+      setTempServerUrl(mode === 'local' ? CONFIG.DEFAULT_LOCAL_IP : CONFIG.DEFAULT_PROD_DOMAIN);
+    }
+  };
+
   const fetchBranding = async () => {
     try {
+      await refreshAPIConfig(); // Ensure we use the latest environment
       const response = await api.get('/get_settings.php');
       if (response.data.status === 'success') {
         setBranding(response.data.data);
@@ -30,6 +57,41 @@ export default function LoginScreen() {
     } catch (e) {
       console.error('Branding error', e);
     }
+  };
+
+  const saveServerSettings = async () => {
+    if (!tempServerUrl) {
+      showAlert({ title: 'Error', message: 'Please enter a valid server URL or IP address.', type: 'error' });
+      return;
+    }
+
+    try {
+      await storage.setItem('custom_server_url', tempServerUrl);
+      const newUrl = await refreshAPIConfig();
+      setShowSettings(false);
+      showAlert({ 
+        title: 'Settings Saved', 
+        message: `Connecting to: ${newUrl}`, 
+        type: 'success' 
+      });
+      fetchBranding(); // Refresh branding for the new env
+    } catch (err) {
+      showAlert({ title: 'Error', message: 'Failed to save settings.', type: 'error' });
+    }
+  };
+
+  const resetToDefault = async (type: 'live' | 'local') => {
+    await storage.removeItem('custom_server_url');
+    await storage.setItem('env_mode', type);
+    const newUrl = await refreshAPIConfig();
+    setTempServerUrl(type === 'live' ? CONFIG.DEFAULT_PROD_DOMAIN : CONFIG.DEFAULT_LOCAL_IP);
+    setShowSettings(false);
+    showAlert({ 
+      title: 'Reset Successful', 
+      message: `Reverted to ${type} mode: ${newUrl}`, 
+      type: 'success' 
+    });
+    fetchBranding();
   };
 
   const handleLogin = async () => {
@@ -43,7 +105,7 @@ export default function LoginScreen() {
       const response = await api.post('/login.php', `email=${email}&password=${password}`);
       if (response.data.status === 'success') {
         const user = response.data.data;
-        await storage.setItem('user_id', user.id.toString());
+        await login(user.id.toString());
         await storage.setItem('user_name', user.name);
         await storage.setItem('role', user.role);
         await storage.setItem('can_manual_capture', user.can_manual_capture.toString());
@@ -51,8 +113,22 @@ export default function LoginScreen() {
       } else {
         showAlert({ title: 'Login Failed', message: response.data.message || 'The credentials you entered are incorrect.', type: 'error' });
       }
-    } catch (error) {
-      showAlert({ title: 'Connection Error', message: 'Could not connect to the server. Please check your internet connection.', type: 'error' });
+    } catch (error: any) {
+      let errorMessage = 'Could not connect to the server. Please check your internet connection.';
+      
+      if (error.response) {
+        if (error.response.status === 404) {
+          errorMessage = 'API Endpoint not found (404). Please ensure the server files are uploaded correctly.';
+        } else if (error.response.status === 500) {
+          errorMessage = 'Server Error (500). There might be a database issue.';
+        } else {
+          errorMessage = `Server Error: ${error.response.status}. ${error.response.data?.message || ''}`;
+        }
+      } else if (error.request) {
+        errorMessage = 'Network Error: No response from server. Check your URL settings.';
+      }
+      
+      showAlert({ title: 'Connection Error', message: errorMessage, type: 'error' });
     } finally {
       setLoading(false);
     }
@@ -65,7 +141,19 @@ export default function LoginScreen() {
     >
       <DoodleBackground />
       <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.logoContainer}>
+        <TouchableOpacity 
+          style={styles.logoContainer} 
+          onPress={() => {
+            const newCount = tapCount + 1;
+            if (newCount >= 3) {
+              setTapCount(0);
+              setShowSettings(true);
+            } else {
+              setTapCount(newCount);
+            }
+          }}
+          activeOpacity={0.8}
+        >
           <Image 
             source={branding?.logo_url ? { uri: branding.logo_url } : require('../assets/images/icon.png')} 
             style={styles.logoImage} 
@@ -73,7 +161,7 @@ export default function LoginScreen() {
           />
           <Text style={styles.logoText}>ATTENDANCE PRO</Text>
           <Text style={styles.subtext}>Smart Tracking Solution</Text>
-        </View>
+        </TouchableOpacity>
 
         <View style={styles.form}>
           <Text style={styles.label}>Email Address</Text>
@@ -117,6 +205,49 @@ export default function LoginScreen() {
             </LinearGradient>
           </TouchableOpacity>
         </View>
+
+        {/* Server Settings Modal */}
+        <Modal
+          visible={showSettings}
+          animationType="slide"
+          transparent={true}
+          onRequestClose={() => setShowSettings(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalBody}>
+              <Text style={styles.modalTitle}>Server Settings</Text>
+              <Text style={styles.modalDesc}>Enter your Server Domain or IP Address:</Text>
+              
+              <TextInput
+                style={styles.modalInput}
+                placeholder="e.g. 192.168.1.10 or apro.sandslab.com"
+                value={tempServerUrl}
+                onChangeText={setTempServerUrl}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity style={[styles.modalBtn, styles.saveBtn]} onPress={saveServerSettings}>
+                  <Text style={styles.modalBtnText}>Save & Connect</Text>
+                </TouchableOpacity>
+
+                <View style={styles.defaultActions}>
+                  <TouchableOpacity style={styles.resetBtn} onPress={() => resetToDefault('live')}>
+                    <Text style={styles.resetBtnText}>Live Default</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.resetBtn} onPress={() => resetToDefault('local')}>
+                    <Text style={styles.resetBtnText}>Local Default</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowSettings(false)}>
+                  <Text style={styles.cancelBtnText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
 
         <TouchableOpacity 
           style={styles.footerContainer} 
@@ -174,5 +305,45 @@ const styles = StyleSheet.create({
     paddingTop: 40,
     paddingBottom: 10
   },
-  footerText: { fontSize: 12, color: '#7f8c8d' }
+  footerText: { fontSize: 12, color: '#7f8c8d' },
+  
+  // Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20
+  },
+  modalBody: {
+    backgroundColor: 'white',
+    borderRadius: 20,
+    padding: 25,
+    width: '100%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10
+  },
+  modalTitle: { fontSize: 24, fontWeight: 'bold', color: '#2c3e50', marginBottom: 10 },
+  modalDesc: { color: '#7f8c8d', marginBottom: 20 },
+  modalInput: {
+    backgroundColor: '#f1f2f6',
+    padding: 15,
+    borderRadius: 10,
+    fontSize: 16,
+    borderWidth: 1,
+    borderColor: '#dfe4ea',
+    marginBottom: 20
+  },
+  modalActions: { width: '100%' },
+  modalBtn: { padding: 15, borderRadius: 10, alignItems: 'center', marginBottom: 10 },
+  saveBtn: { backgroundColor: '#4a69bd' },
+  modalBtnText: { color: 'white', fontWeight: 'bold', fontSize: 16 },
+  defaultActions: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15 },
+  resetBtn: { padding: 10, flex: 1, alignItems: 'center' },
+  resetBtnText: { color: '#4a69bd', fontWeight: '600' },
+  cancelBtn: { padding: 10, alignItems: 'center' },
+  cancelBtnText: { color: '#95a5a6' }
 });

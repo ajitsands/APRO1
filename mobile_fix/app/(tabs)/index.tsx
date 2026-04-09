@@ -10,8 +10,10 @@ import DoodleBackground from '../../components/DoodleBackground';
 import { useAlert } from '../../components/AlertProvider';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Linking from 'expo-linking';
+import { useAuth } from '../../context/AuthContext';
 
 export default function DashboardScreen() {
+  const { logout } = useAuth();
   const [userName, setUserName] = useState('');
   const [currentStatus, setCurrentStatus] = useState('logged_out'); // 'logged_in' or 'logged_out'
   const [showBlinkDetector, setShowBlinkDetector] = useState(false);
@@ -137,7 +139,7 @@ export default function DashboardScreen() {
       <TouchableOpacity 
         style={styles.logoutBtn} 
         onPress={async () => {
-          await storage.clear();
+          await logout();
           router.replace('/login');
         }}
       >

@@ -1,26 +1,34 @@
 import axios from 'axios';
 import storage from './storage';
+import { CONFIG } from '../constants/Config';
 
-// --- CONNECTION SETTINGS ---
-const USE_LOCAL_SERVER = true; // Set to true for local development
-const LOCAL_IP = '192.168.100.4:1010'; // Your local machine IP
-const PROD_DOMAIN = 'apro.sandslab.com';
-// ---------------------------
-
-const BASE_URL = USE_LOCAL_SERVER
-  ? `http://${LOCAL_IP}/api`
-  : `https://${PROD_DOMAIN}/api`;
-
-// Detect if running on a live server (Not local IP or localhost)
-export const IS_LIVE_SERVER = !BASE_URL.includes('192.168.') &&
-  !BASE_URL.includes('10.') &&
-  !BASE_URL.includes('127.0.0.1') &&
-  !BASE_URL.includes('localhost');
+// Get current environment from storage (Sync helper)
+let currentBaseURL = CONFIG.PROD_URL;
 
 const api = axios.create({
-  baseURL: BASE_URL,
+  baseURL: currentBaseURL,
   timeout: 30000,
 });
+
+// Function to refresh the API base URL from storage
+export const refreshAPIConfig = async () => {
+  const customUrl = await storage.getItem('custom_server_url');
+  
+  if (customUrl) {
+    api.defaults.baseURL = CONFIG.formatURL(customUrl);
+  } else {
+    const env = await storage.getItem('env_mode'); // 'local' or 'live'
+    if (env === 'local') {
+      api.defaults.baseURL = CONFIG.LOCAL_URL;
+    } else {
+      api.defaults.baseURL = CONFIG.PROD_URL;
+    }
+  }
+  return api.defaults.baseURL;
+};
+
+// Initialize the API with the saved environment preference
+refreshAPIConfig();
 
 export const setAuthToken = async (userId: string) => {
   await storage.setItem('user_id', userId);
