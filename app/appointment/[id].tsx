@@ -19,6 +19,7 @@ interface Appointment {
   description: string;
   status: string;
   scheduled_at: string;
+  started_at: string | null;
 }
 
 interface TimelineItem {
@@ -47,9 +48,9 @@ export default function AppointmentDetail() {
   const [extensionDate, setExtensionDate] = useState('');
   const { showAlert } = useAlert();
   
-  const [showPicker, setShowPicker] = useState(false);
-  const [playbackSound, setPlaybackSound] = useState<Audio.Sound | null>(null);
   const [playingId, setPlayingId] = useState<number | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+  const [showStartDetector, setShowStartDetector] = useState(false);
 
   useEffect(() => {
     fetchDetail();
@@ -128,6 +129,57 @@ export default function AppointmentDetail() {
       pulseAnim.setValue(1);
     }
   }, [recording]);
+
+  const handleStartSuccess = async (photoUri: string) => {
+    setShowStartDetector(false);
+    setLoading(true);
+    setIsStarting(true);
+
+    try {
+      const [manipResult, location] = await Promise.all([
+        ImageManipulator.manipulateAsync(
+          photoUri,
+          [{ resize: { width: 800 } }],
+          { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
+        ),
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+      ]);
+
+      const finalUri = manipResult.uri;
+      const { latitude, longitude } = location.coords;
+      const userId = await storage.getItem('user_id');
+
+      const formData = new FormData();
+      formData.append('appointment_id', id as string);
+      formData.append('employee_id', userId?.toString() || '');
+      formData.append('latitude', latitude.toString());
+      formData.append('longitude', longitude.toString());
+
+      const filename = finalUri.split('/').pop();
+      const match = /\.(\w+)$/.exec(filename!);
+      const type = match ? `image/${match[1]}` : `image`;
+      formData.append('photo', { uri: finalUri, name: filename, type: type } as any);
+
+      const response = await fetch(`${api.defaults.baseURL}/start_appointment.php`, {
+        method: 'POST',
+        body: formData,
+        headers: { 'Accept': 'application/json' },
+      });
+
+      const result = await response.json();
+      if (result.status === 'success') {
+        showAlert({ title: 'Success', message: 'Meeting started successfully!', type: 'success' });
+        fetchDetail();
+      } else {
+        showAlert({ title: 'Error', message: result.message || 'Failed to start meeting', type: 'error' });
+      }
+    } catch (error: any) {
+      showAlert({ title: 'Error', message: 'Check your connection and try again.', type: 'error' });
+    } finally {
+      setLoading(false);
+      setIsStarting(false);
+    }
+  };
 
   const handleBlinkSuccess = async (photoUri: string) => {
     setShowBlinkDetector(false);
@@ -217,6 +269,10 @@ export default function AppointmentDetail() {
     setShowPicker(false);
   };
 
+  if (showStartDetector) {
+    return <BlinkDetector title="Starting Meeting" onBlinkSuccess={handleStartSuccess} />;
+  }
+
   if (showBlinkDetector) {
     return (
       <BlinkDetector 
@@ -281,55 +337,76 @@ export default function AppointmentDetail() {
           <Text style={styles.value}>{appointment.description}</Text>
           <Text style={styles.label}>SCHEDULED FOR</Text>
           <Text style={styles.value}>{appointment.scheduled_at}</Text>
+          {!!appointment.started_at && (
+            <View style={{ marginTop: 15, padding: 10, backgroundColor: '#f0f4ff', borderRadius: 10 }}>
+                <Text style={[styles.label, { marginTop: 0, color: '#4a69bd' }]}>MEETING STARTED AT</Text>
+                <Text style={[styles.value, { color: '#4a69bd', fontWeight: 'bold' }]}>{appointment.started_at}</Text>
+            </View>
+          )}
         </View>
 
-        <View style={styles.formSection}>
-          <View style={styles.extensionBox}>
-              <View style={styles.switchRow}>
-                  <Text style={styles.sectionTitle}>Extend Appt?</Text>
-                  <TouchableOpacity style={[styles.miniBtn, isExtended && styles.miniBtnActive]} onPress={() => setIsExtended(!isExtended)}>
-                      <Text style={styles.miniBtnText}>{isExtended ? 'YES' : 'NO'}</Text>
-                  </TouchableOpacity>
-              </View>
-              {isExtended && (
-                  <TouchableOpacity style={styles.datePickerBtn} onPress={() => setShowPicker(true)}>
-                      <Text style={styles.datePickerBtnText}>{extensionDate ? extensionDate : '📅 Pick New Date'}</Text>
-                  </TouchableOpacity>
-              )}
-          </View>
+        {!appointment.started_at && appointment.status?.toLowerCase() === 'pending' ? (
+            <View style={styles.formSection}>
+                <TouchableOpacity 
+                    style={[styles.submitBtn, { backgroundColor: '#4a69bd' }]} 
+                    onPress={() => setShowStartDetector(true)}
+                >
+                    <View style={styles.btnRow}>
+                        <Ionicons name="play-circle" size={24} color="white" style={{ marginRight: 10 }} />
+                        <Text style={styles.submitBtnText}>START MEETING</Text>
+                    </View>
+                </TouchableOpacity>
+                <Text style={styles.infoText}>You must start the meeting to record duration.</Text>
+            </View>
+        ) : appointment.status?.toLowerCase() === 'pending' ? (
+            <View style={styles.formSection}>
+                <View style={styles.extensionBox}>
+                    <View style={styles.switchRow}>
+                        <Text style={styles.sectionTitle}>Extend Appt?</Text>
+                        <TouchableOpacity style={[styles.miniBtn, isExtended && styles.miniBtnActive]} onPress={() => setIsExtended(!isExtended)}>
+                            <Text style={styles.miniBtnText}>{isExtended ? 'YES' : 'NO'}</Text>
+                        </TouchableOpacity>
+                    </View>
+                    {isExtended && (
+                        <TouchableOpacity style={styles.datePickerBtn} onPress={() => setShowPicker(true)}>
+                            <Text style={styles.datePickerBtnText}>{extensionDate ? extensionDate : '📅 Pick New Date'}</Text>
+                        </TouchableOpacity>
+                    )}
+                </View>
 
-          <Text style={styles.sectionTitle}>Notes</Text>
-          <TextInput style={styles.input} multiline placeholder="Enter visit details..." value={notes} onChangeText={setNotes} />
+                <Text style={styles.sectionTitle}>Notes</Text>
+                <TextInput style={styles.input} multiline placeholder="Enter visit details..." value={notes} onChangeText={setNotes} />
 
-          <Text style={styles.sectionTitle}>Voice Report</Text>
-          <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
-              <TouchableOpacity style={[styles.voiceBtn, recording && styles.recordingBtn]} onPress={recording ? stopRecording : startRecording}>
-                  <View style={styles.btnRow}>
-                      <Ionicons name={recording ? "mic" : "mic-outline"} size={22} color="white" style={{ marginRight: 8 }} />
-                      <Text style={styles.voiceBtnText}>{recording ? 'Stop Recording' : (recordingUri ? 'Re-record Voice' : 'Record Voice Note')}</Text>
-                  </View>
-              </TouchableOpacity>
-          </Animated.View>
+                <Text style={styles.sectionTitle}>Voice Report</Text>
+                <Animated.View style={{ transform: [{ scale: pulseAnim }] }}>
+                    <TouchableOpacity style={[styles.voiceBtn, recording && styles.recordingBtn]} onPress={recording ? stopRecording : startRecording}>
+                        <View style={styles.btnRow}>
+                            <Ionicons name={recording ? "mic" : "mic-outline"} size={22} color="white" style={{ marginRight: 8 }} />
+                            <Text style={styles.voiceBtnText}>{recording ? 'Stop Recording' : (recordingUri ? 'Re-record Voice' : 'Record Voice Note')}</Text>
+                        </View>
+                    </TouchableOpacity>
+                </Animated.View>
 
-          <TouchableOpacity 
-            style={[styles.submitBtn, isSuccess && styles.successBtn]} 
-            onPress={() => setShowBlinkDetector(true)} 
-            disabled={loading || isSuccess}
-          >
-              {isSuccess ? (
-                  <Ionicons name="checkmark-done-circle" size={32} color="white" />
-              ) : (
-                  loading ? (
-                      <ActivityIndicator color="white" />
-                  ) : (
-                      <View style={styles.btnRow}>
-                          <Ionicons name={isExtended ? "calendar-outline" : "checkmark-circle-outline"} size={24} color="white" style={{ marginRight: 10 }} />
-                          <Text style={styles.submitBtnText}>{isExtended ? 'Complete & Extend' : 'Finish Job'}</Text>
-                      </View>
-                  )
-              )}
-          </TouchableOpacity>
-        </View>
+                <TouchableOpacity 
+                    style={[styles.submitBtn, isSuccess && styles.successBtn]} 
+                    onPress={() => setShowBlinkDetector(true)} 
+                    disabled={loading || isSuccess}
+                >
+                    {isSuccess ? (
+                        <Ionicons name="checkmark-done-circle" size={32} color="white" />
+                    ) : (
+                        loading ? (
+                            <ActivityIndicator color="white" />
+                        ) : (
+                            <View style={styles.btnRow}>
+                                <Ionicons name={isExtended ? "calendar-outline" : "checkmark-circle-outline"} size={24} color="white" style={{ marginRight: 10 }} />
+                                <Text style={styles.submitBtnText}>{isExtended ? 'Complete & Extend' : 'Finish Job'}</Text>
+                            </View>
+                        )
+                    )}
+                </TouchableOpacity>
+            </View>
+        )}
       </ScrollView>
 
       <Modal visible={showPicker} transparent animationType="slide">
@@ -404,5 +481,6 @@ const styles = StyleSheet.create({
   presetBtnText: { fontWeight: 'bold', textAlign: 'center' },
   presetSubText: { fontSize: 10, textAlign: 'center', color: '#777' },
   closeBtn: { marginTop: 15, padding: 10, alignItems: 'center' },
-  closeBtnText: { color: '#e84118', fontWeight: 'bold' }
+  closeBtnText: { color: '#e84118', fontWeight: 'bold' },
+  infoText: { textAlign: 'center', color: '#7f8c8d', fontSize: 12, marginTop: 10, fontStyle: 'italic' }
 });

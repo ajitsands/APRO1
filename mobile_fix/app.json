@@ -2,7 +2,7 @@
   "expo": {
     "name": "Attendance Pro",
     "slug": "mobile",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "mobile",
@@ -34,14 +34,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Attendance Pro to access your camera to verify your identity through eye blinking.",
+          "cameraPermission": "Allow Attendance Pro to access your camera to verify your identity through a selfie.",
           "microphonePermission": "Allow Attendance Pro to access your microphone."
         }
       ],
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow Attendance Pro to use your location to mark attendance correctly near the worksite."
+          "locationAlwaysAndWhenInUsePermission": "Allow Attendance Pro to use your location to mark attendance and verify your worksite during identity checks."
         }
       ],
       "expo-notifications",

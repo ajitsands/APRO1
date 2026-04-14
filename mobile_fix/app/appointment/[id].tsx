@@ -7,7 +7,7 @@ import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import storage from '../../services/storage';
 import api from '../../services/api';
-import BlinkDetector from '../../components/BlinkDetector';
+import SelfieVerification from '../../components/SelfieVerification';
 import DoodleBackground from '../../components/DoodleBackground';
 import { useAlert } from '../../components/AlertProvider';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -153,14 +153,13 @@ export default function AppointmentDetail() {
         const [manipResult, location] = await Promise.all([
           ImageManipulator.manipulateAsync(
             photoUri,
-            [{ resize: { width: 600 } }],
-            { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG }
+            [{ resize: { width: 500 } }],
+            { compress: 0.4, format: ImageManipulator.SaveFormat.JPEG }
           ),
           (async () => {
             try {
               return await Location.getCurrentPositionAsync({ 
-                  accuracy: Location.Accuracy.High,
-                  timeout: 10000 
+                  accuracy: Location.Accuracy.High
               });
             } catch (e) {
               console.warn('GPS Timeout, using last known');
@@ -193,21 +192,36 @@ export default function AppointmentDetail() {
         });
 
         // 5. SCHEDULE LOCAL REMINDER (IF ANY)
-        if (isExtended && extensionDateObj && reminderMinutes > 0) {
-          notificationService.scheduleAppointmentReminder(
-            `ext_${id}_${Date.now()}`,
-            `EXT: ${appointment?.client_name}`,
-            extensionDateObj,
-            reminderMinutes
-          ).catch(e => console.error('Notification error', e));
+        if (isExtended && extensionDateObj) {
+          if (extensionDateObj < new Date()) {
+            setLoading(false);
+            showAlert({ title: 'Invalid Date', message: 'Extension date must be in the future.', type: 'error' });
+            return;
+          }
+          
+          if (reminderMinutes > 0) {
+            notificationService.scheduleAppointmentReminder(
+              `ext_${id}_${Date.now()}`,
+              `EXT: ${appointment?.client_name}`,
+              extensionDateObj,
+              reminderMinutes
+            ).catch(e => console.error('Notification error', e));
+          }
         }
 
         // SHOW SUCCESS IMMEDIATELY
-        setIsSuccess(true);
         setLoading(false);
+        setIsSuccess(true);
+        
+        showAlert({ 
+            title: 'Success', 
+            message: `Appointment ${isExtended ? 'Extended' : 'Completed'} successfully!`, 
+            type: 'success' 
+        });
+
         setTimeout(() => {
             router.replace('/(tabs)/appointments');
-        }, 1500);
+        }, 2000);
 
       } catch (error: any) {
         setLoading(false);
@@ -251,9 +265,9 @@ export default function AppointmentDetail() {
 
   if (showBlinkDetector) {
     return (
-      <BlinkDetector 
+      <SelfieVerification 
         title={isExtended ? "Confirm Extension" : "Confirm Completion"}
-        onBlinkSuccess={handleBlinkSuccess} 
+        onCaptureSuccess={handleBlinkSuccess} 
         canManualCapture={true}
       />
     );
@@ -409,6 +423,7 @@ export default function AppointmentDetail() {
           value={tempDate}
           mode={pickerMode}
           is24Hour={true}
+          minimumDate={new Date()}
           onChange={(event, selectedDate) => {
             if (event.type === 'dismissed') {
                 setShowPicker(false);

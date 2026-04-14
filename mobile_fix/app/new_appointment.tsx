@@ -32,6 +32,11 @@ export default function NewAppointmentScreen() {
       return;
     }
 
+    if (date < new Date()) {
+      showAlert({ title: 'Invalid Time', message: 'Appointment date and time must be in the future.', type: 'error' });
+      return;
+    }
+
     setLoading(true);
     try {
       const userId = await storage.getItem('user_id');
@@ -139,6 +144,7 @@ export default function NewAppointmentScreen() {
               value={date}
               mode={pickerMode}
               is24Hour={true}
+              minimumDate={new Date()}
               onChange={(event, selectedDate) => {
                 if (event.type === 'dismissed') {
                     setShowDatePicker(false);

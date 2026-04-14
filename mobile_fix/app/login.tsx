@@ -11,6 +11,11 @@ import * as Linking from 'expo-linking';
 import { refreshAPIConfig } from '../services/api';
 import { CONFIG } from '../constants/Config';
 import { useAuth } from '../context/AuthContext';
+import SelfieVerification from '../components/SelfieVerification';
+import * as ImageManipulator from 'expo-image-manipulator';
+import * as Location from 'expo-location';
+import notificationService from '../services/notificationService';
+import { addHours } from 'date-fns';
 
 export default function LoginScreen() {
   const { login } = useAuth();
@@ -21,6 +26,8 @@ export default function LoginScreen() {
   const [showSettings, setShowSettings] = useState(false);
   const [tempServerUrl, setTempServerUrl] = useState('');
   const [tapCount, setTapCount] = useState(0);
+  const [showSelfie, setShowSelfie] = useState(false);
+  const [authData, setAuthData] = useState<any>(null);
   const router = useRouter();
   const { showAlert } = useAlert();
 
@@ -104,12 +111,8 @@ export default function LoginScreen() {
     try {
       const response = await api.post('/login.php', `email=${email}&password=${password}`);
       if (response.data.status === 'success') {
-        const user = response.data.data;
-        await login(user.id.toString());
-        await storage.setItem('user_name', user.name);
-        await storage.setItem('role', user.role);
-        await storage.setItem('can_manual_capture', user.can_manual_capture.toString());
-        router.replace('/(tabs)');
+        setAuthData(response.data.data);
+        setShowSelfie(true); // Trigger selfie before finalizing login
       } else {
         showAlert({ title: 'Login Failed', message: response.data.message || 'The credentials you entered are incorrect.', type: 'error' });
       }
@@ -133,6 +136,88 @@ export default function LoginScreen() {
       setLoading(false);
     }
   };
+
+  const finalizeLogin = async (photoUri: string) => {
+    setLoading(true);
+    setShowSelfie(false);
+    
+    try {
+      // Compress the login selfie
+      const manipResult = await ImageManipulator.manipulateAsync(
+        photoUri,
+        [{ resize: { width: 500 } }],
+        { compress: 0.4, format: ImageManipulator.SaveFormat.JPEG }
+      );
+
+      const user = authData;
+
+      // Request location for the login attendance record
+      let location = null;
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        }
+      } catch (e) {
+        console.warn('Location error during login', e);
+      }
+
+      // Prepare upload
+      const formData = new FormData();
+      formData.append('employee_id', user.id.toString());
+      formData.append('type', 'login');
+      if (location) {
+        formData.append('latitude', location.coords.latitude.toString());
+        formData.append('longitude', location.coords.longitude.toString());
+      }
+      
+      // @ts-ignore
+      formData.append('photo', {
+        uri: manipResult.uri,
+        name: 'login_selfie.jpg',
+        type: 'image/jpeg',
+      });
+
+      // Upload the login selfie as an attendance record
+      await api.post('/sync_attendance.php', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      await login(user.id.toString());
+      await storage.setItem('user_name', user.name);
+      await storage.setItem('role', user.role);
+      await storage.setItem('can_manual_capture', user.can_manual_capture.toString());
+      await storage.setItem('status', 'logged_in'); // Set status to logged_in immediately
+      
+      // SHIFT TRACKING: Store start time and schedule 8h reminder
+      const now = new Date();
+      await storage.setItem('shift_start_timestamp', now.getTime().toString());
+      await notificationService.scheduleShiftAlert(addHours(now, 8), 'eight_hour');
+      
+      showAlert({ 
+          title: 'Welcome', 
+          message: `Login successful! Welcome ${user.name}.`, 
+          type: 'success' 
+      });
+
+      router.replace('/(tabs)');
+    } catch (error) {
+      console.error('Finalize login error', error);
+      showAlert({ title: 'Error', message: 'Failed to process login selfie.', type: 'error' });
+      setShowSelfie(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (showSelfie) {
+    return (
+      <SelfieVerification 
+        title="LOGIN VERIFICATION"
+        onCaptureSuccess={finalizeLogin}
+      />
+    );
+  }
 
   return (
     <KeyboardAvoidingView 

@@ -8,6 +8,7 @@
     "@react-native-community/datetimepicker": "8.2.0",
     "@react-native-picker/picker": "2.9.0",
     "axios": "^1.7.9",
+    "date-fns": "^2.30.0",
     "expo": "~52.0.21",
     "expo-av": "~15.0.1",
     "expo-camera": "~16.0.10",
